@@ -14,7 +14,9 @@ extension CBOR {
     ///
     /// Nested containers are walked with an explicit work stack rather than native
     /// recursion, so encoding a deeply nested value uses O(1) native stack and
-    /// cannot overflow it.
+    /// cannot overflow it. A map's keys are the exception: each is encoded on its
+    /// own to be sorted, so a map inside a key inside a key recurses once per key.
+    /// The decoder bounds that nesting.
     ///
     /// - Returns: The encoded bytes.
     public func encode() -> [UInt8] {

@@ -11,7 +11,12 @@ public struct CBORDecodingOptions: Sendable {
     /// limit would be exceeded. This bounds the depth of the parsed CBOR value.
     /// ``CBORDecoder`` also bounds nested `Decodable` calls separately with
     /// ``CBORDecoder/maximumCodableDepth``.
-    /// Defaults to `512`.
+    /// Defaults to `512`, and to `128` in Embedded Swift, where the call stack is
+    /// often a small one that a WebAssembly runtime chose. See ``maximumSupportedDepth``.
+    ///
+    /// A container inside the keys of more than 16 maps is refused whatever this
+    /// says, with the same error. A map compares and hashes its keys recursively,
+    /// at a cost per level that no general limit covers.
     ///
     /// Values above ``maximumSupportedDepth`` have no additional effect: decoding
     /// stops at that ceiling regardless. See its documentation for why.
@@ -36,6 +41,15 @@ public struct CBORDecodingOptions: Sendable {
     ///   - maximumDepth: The deepest nesting to decode. See ``maximumDepth``.
     ///   - rejectDuplicateMapKeys: Whether a map that repeats a key is an error.
     ///     See ``rejectDuplicateMapKeys``.
+    #if hasFeature(Embedded)
+    public init(
+        maximumDepth: Int = 128,
+        rejectDuplicateMapKeys: Bool = true
+    ) {
+        self.maximumDepth = maximumDepth
+        self.rejectDuplicateMapKeys = rejectDuplicateMapKeys
+    }
+    #else
     public init(
         maximumDepth: Int = 512,
         rejectDuplicateMapKeys: Bool = true
@@ -43,6 +57,7 @@ public struct CBORDecodingOptions: Sendable {
         self.maximumDepth = maximumDepth
         self.rejectDuplicateMapKeys = rejectDuplicateMapKeys
     }
+    #endif
 
     /// The deepest nesting this library will decode, whatever ``maximumDepth`` says.
     ///

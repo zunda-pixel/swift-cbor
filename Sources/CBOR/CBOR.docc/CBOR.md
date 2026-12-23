@@ -27,6 +27,8 @@ let encoded = try CBOREncoder().encode(Reading(sensor: "abc", value: 1.5))
 let reading = try CBORDecoder().decode(Reading.self, from: encoded)
 ```
 
+Embedded Swift has no `Codable`, so only the value model is available there.
+
 ## Topics
 
 ### The value model

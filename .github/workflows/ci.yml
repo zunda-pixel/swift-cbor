@@ -126,6 +126,42 @@ jobs:
       - name: Test (traits disabled)
         run: swift test --disable-default-traits
 
+  # Embedded Swift on WebAssembly: no `Codable`, a 32-bit `Int`, and a trap where
+  # other platforms would crash. Swift Testing does not run there, so the tests
+  # are a program, EmbeddedTests, run in WasmKit, which ships with the toolchain.
+  #
+  # The image is pinned to a patch release because the Wasm SDK only works with
+  # the compiler it was built for.
+  embedded-wasm:
+    name: Test (Embedded Swift, WebAssembly)
+    runs-on: ubuntu-latest
+    container: swift:6.4.4
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Wasm SDK
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl
+          sdk="swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz"
+          curl -fsSLO "https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/$sdk"
+          echo "01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734  $sdk" | sha256sum -c
+          swift sdk install "$sdk"
+          rm "$sdk"
+      - name: Build the library
+        run: swift build --target CBOR --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+      - name: Build the library (traits disabled)
+        run: swift build --target CBOR --disable-default-traits --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+      # Debug as well as release: releasing a nested value takes more of the call
+      # stack in a debug build.
+      - name: Run the tests in WasmKit
+        run: |
+          for configuration in debug release; do
+            set -- --package-path EmbeddedTests -c "$configuration" --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+            swift build "$@"
+            wasmkit run "$(swift build "$@" --show-bin-path)/EmbeddedTests.wasm"
+          done
+
   # Foundation is meant to be optional here, and "optional" has two halves that
   # need checking separately.
   #
