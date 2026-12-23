@@ -26,6 +26,7 @@ enum CBORParser {
         var pendingKey: CBOR? = nil       // map: a key awaiting its value
         var pendingKeyStart: Int = 0      // map: offset of `pendingKey`, for errors
         var tag: CBORTag = CBORTag(0)
+        var keyDepth: Int = 0             // how many map keys this container is inside
 
         var isIndefinite: Bool { kind == .indefiniteArray || kind == .indefiniteMap }
 
@@ -158,7 +159,7 @@ enum CBORParser {
 
             case 4:
                 if additional == 31 {
-                    stack.append(Frame(kind: .indefiniteArray, start: start))
+                    try push(Frame(kind: .indefiniteArray, start: start), onto: &stack)
                     continue
                 }
                 let count = try readCount(additional, span, &offset, item: start)
@@ -170,13 +171,13 @@ enum CBORParser {
                     let capacity = min(count, min(1024, reservationBudget))
                     frame.items.reserveCapacity(capacity)
                     reservationBudget -= capacity
-                    stack.append(frame)
+                    try push(frame, onto: &stack)
                     continue
                 }
 
             case 5:
                 if additional == 31 {
-                    stack.append(Frame(kind: .indefiniteMap, start: start))
+                    try push(Frame(kind: .indefiniteMap, start: start), onto: &stack)
                     continue
                 }
                 let count = try readCount(additional, span, &offset, item: start)
@@ -188,14 +189,14 @@ enum CBORParser {
                     let capacity = min(count, min(1024, reservationBudget))
                     frame.pairs.reserveCapacity(capacity)
                     reservationBudget -= capacity
-                    stack.append(frame)
+                    try push(frame, onto: &stack)
                     continue
                 }
 
             case 6:
                 var frame = Frame(kind: .tag, start: start)
                 frame.tag = CBORTag(try readArgument(additional, span, &offset, item: start))
-                stack.append(frame)
+                try push(frame, onto: &stack)
                 continue
 
             default: // 7
@@ -206,6 +207,33 @@ enum CBORParser {
                 return result
             }
         }
+    }
+
+    /// How many map keys a container may be nested inside.
+    ///
+    /// A map's keys are compared and hashed by `Dictionary`, which calls back into
+    /// `==` and `hash(into:)` for a key that itself holds a map. That is native
+    /// recursion, once per key inside a key, and no explicit stack can replace it.
+    /// Each round costs several stack frames, far more than a level of ordinary
+    /// nesting, so ``CBORDecodingOptions/maximumDepth`` is no bound for it: a few
+    /// hundred such levels overflow a small stack while the map is being built.
+    static let maximumKeyDepth = 16
+
+    /// Open a container, unless it is inside more map keys than `maximumKeyDepth`.
+    private static func push(_ frame: Frame, onto stack: inout [Frame]) throws {
+        var frame = frame
+        if !stack.isEmpty {
+            let parent = stack.count - 1
+            frame.keyDepth = stack[parent].keyDepth
+            let isMap = stack[parent].kind == .map || stack[parent].kind == .indefiniteMap
+            if isMap, stack[parent].pendingKey == nil {
+                frame.keyDepth += 1
+            }
+        }
+        if frame.keyDepth > maximumKeyDepth {
+            throw CBORError.maxDepthExceeded(limit: maximumKeyDepth, offset: frame.start)
+        }
+        stack.append(frame)
     }
 
     /// Attach a completed value, whose head is at `start`, to the innermost open

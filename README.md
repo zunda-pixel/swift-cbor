@@ -23,6 +23,8 @@ Binary Object Representation, RFC 8949) library for Swift.
   `Codable` type through `CBOREncoder` / `CBORDecoder`.
 - **Optional Foundation.** Foundation is used to bridge `Data` and `Date`; it lives behind
   a package trait you can switch off to build with no Foundation dependency at all.
+- **Embedded Swift.** The `CBOR` value model builds for Embedded Swift, including
+  WebAssembly, and needs neither Foundation nor the Unicode data tables.
 - **`Sendable` throughout**, with a `@nonexhaustive` public API designed to evolve
   without source breaks. Codable `userInfo` values must also be `Sendable`.
 
@@ -247,6 +249,41 @@ no Foundation linked. (`Data` properties then encode via standard `Codable` as a
 array of integers rather than a byte string. Use `[UInt8]` for byte strings without
 Foundation.)
 
+## Embedded Swift
+
+The `CBOR` value model builds for [Embedded Swift](https://docs.swift.org/embedded/documentation/embedded/),
+and is tested on WebAssembly, where `Int` has 32 bits:
+
+```sh
+swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+```
+
+Embedded Swift has no `Codable`, so `CBOREncoder` and `CBORDecoder` are not
+available there. Decode to a `CBOR` value and read it with the subscripts and typed
+accessors instead:
+
+```swift
+let key = try CBOR.decode(bytes, options: CBORDecodingOptions(maximumDepth: 4))
+guard let x = key[-2]?.bytesValue, let y = key[-3]?.bytesValue else { ... }
+```
+
+The library itself uses nothing that needs the Unicode data tables, so a program
+does not have to link `libswiftUnicodeDataTables.a` on its account. Text keys are
+compared by their UTF-8 bytes, as RFC 8949 defines.
+
+`maximumDepth` defaults to 128 in Embedded Swift rather than 512. A decoded value is
+released recursively (see **[Limits](#limits)**), and on WebAssembly the call stack
+belongs to the runtime rather than to the program. In WasmKit a debug build runs out
+of it releasing maps nested about 380 deep, and arrays about 840 deep. Lower
+`maximumDepth` further to what your data needs when the input is untrusted.
+
+`EmbeddedTests/` holds the tests for this as a program, since Swift Testing does not
+run in Embedded Swift. CI builds it for WebAssembly and runs it in WasmKit:
+
+```sh
+swift build --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+```
+
 ## Documentation
 
 API documentation is built with [DocC](https://www.swift.org/documentation/docc/).
@@ -289,6 +326,11 @@ exhaust the stack. CBOR parsing and encoding are iterative and never
 recurse on input nesting, and `CBORDecodingOptions.maximumDepth` (default 512) bounds
 how deep a decoded value can be, so values decoded from untrusted input free safely on ordinary
 stacks. Lower `maximumDepth` if you decode on threads with unusually small stacks.
+
+A map's keys are the one place that does recurse: `Dictionary` compares and hashes a
+key that holds a map by calling back into the library, at several stack frames per
+level. The decoder therefore refuses a container inside the keys of more than 16 maps,
+whatever `maximumDepth` says.
 
 `CBORDecoder` calls into Swift's `Decodable` implementations, which can recurse.
 Its separate `maximumCodableDepth` limit (default 128) rejects deep recursion

@@ -1,3 +1,6 @@
+// Embedded Swift has no `Codable`, so this file compiles to nothing there. Use the
+// `CBOR` value model instead.
+#if !hasFeature(Embedded)
 #if FoundationSupport
 #if canImport(FoundationEssentials)
 import FoundationEssentials
@@ -731,3 +734,4 @@ private struct SingleValueContainer: SingleValueDecodingContainer {
         return try decoder.unbox(as: type)
     }
 }
+#endif // !hasFeature(Embedded)

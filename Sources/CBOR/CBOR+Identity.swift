@@ -14,6 +14,8 @@ extension CBOR {
     /// with signed zero equal and NaNs compared by their zero-extended
     /// significands. Equal values can retain different encodings. Nested values
     /// are compared iteratively, so deep comparisons cannot overflow the stack.
+    /// The exception is a map inside the key of a map, which `Dictionary`
+    /// compares by calling back in here. The decoder bounds that nesting.
     public static func == (lhs: CBOR, rhs: CBOR) -> Bool {
         // Fast path. Scalars are the overwhelming majority of comparisons —
         // every map-key lookup during decoding lands here — so they must not
@@ -326,14 +328,19 @@ private struct TextHashWriter {
 extension TextIdentity {
     @available(macOS 26.0, iOS 26.0, watchOS 26.0, tvOS 26.0, visionOS 26.0, *)
     static func spanEqual(_ a: String, _ b: String) -> Bool {
+        let x = a.utf8Span
+        let y = b.utf8Span
+        // Embedded Swift compares the bytes and nothing else: `String`'s comparison
+        // needs the Unicode data tables there, which a program links only when it
+        // asks for them.
+        #if !hasFeature(Embedded)
         // Equal bytes are always canonically equivalent, so `String`'s comparison
         // rejects most unequal keys cheaply.
         guard a == b else { return false }
-        let x = a.utf8Span
-        let y = b.utf8Span
         // Two strings in NFC are canonically equivalent exactly when their bytes
         // match. ASCII strings, which most keys are, are always known to be NFC.
         if x.isKnownNFC && y.isKnownNFC { return true }
+        #endif
         let p = x.span
         let q = y.span
         guard p.count == q.count else { return false }
@@ -344,7 +351,10 @@ extension TextIdentity {
     }
 
     static func iteratorEqual(_ a: String, _ b: String) -> Bool {
-        guard a == b, a.utf8.count == b.utf8.count else { return false }
+        #if !hasFeature(Embedded)
+        guard a == b else { return false }
+        #endif
+        guard a.utf8.count == b.utf8.count else { return false }
         return a.utf8.elementsEqual(b.utf8)
     }
 
